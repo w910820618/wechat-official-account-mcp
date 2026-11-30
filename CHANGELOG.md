@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### 补齐公众号服务端文档列出的全部接口（+56 个动作，共 157 个）
+
+对照微信开放文档「公众号 · 服务端」索引逐项补齐。`/cgi-bin/token` 已由 AuthManager 内部使用，不单独暴露动作。对外仍为 14 个工具，既有动作名称不变。
+
+#### 新增工具（经 `search_actions` + `execute_*_action` 调用）
+- `wechat_kf_session`：客服会话创建/关闭、用户会话状态、客服会话列表、未接入会话
+- `wechat_ai`：微信翻译、语音文件识别（上传 + 取结果）
+- `wechat_ocr`：身份证、银行卡、行驶证、驾驶证、营业执照、通用印刷体、菜单识别，图片智能裁剪，二维码/条码识别
+- `wechat_store`：门店小程序类目/创建/审核/修改，省市区、地图门店搜索与创建，门店增删改查
+- `wechat_medical`：就医助手消息推送
+
+#### 既有工具新增动作
+- `wechat_account`：`get_callback_ip`、`check_callback`、`clear_quota_by_secret`（AppSecret 鉴权，不带 access_token）、`get_ticket`
+- `wechat_draft`：`switch_status`、`switch_open`（官方已废弃，兼容存量）
+- `wechat_publish`：`get_article`
+- `wechat_media_upload`：`get` 改为真实下载临时素材（≤5MB 以 base64 内联，视频返回下载地址）；新增 `get_hd_voice`
+- `wechat_menu`：`try_match`；`wechat_tag`：`get_user_tags`；`wechat_customer_service`：`typing`
+- `wechat_kf_account`：`get_online_list`、`invite_worker`、`upload_head_img`
+- `wechat_mass_send`：`get_status`、`get_speed`、`set_speed`、`upload_news`
+- `wechat_statistics`：消息发送分时/周/月/分布/分布周/分布月，图文阅读/转发分时（共 8 个）
+
+#### 其他
+- `WechatApiClient` 新增通用的 `callJson` / `postFile` / `downloadBinary`，errcode 按数值判断（兼容字符串 `"0"`）
+- 新增 `scripts/verify-new-actions.mjs`，断言每个新增接口的请求方法、路径、参数与请求体，纳入 `npm test` / `npm run verify`
+
 ## v2.3.0 (2026-11-28)
 
 ### 接口契约全面对齐微信官方文档

@@ -15,17 +15,19 @@ const tagToolSchema = z.object({
     'delete',
     'batch_tagging',
     'batch_untagging',
-    'get_tag_users'
+    'get_tag_users',
+    'get_user_tags'
   ]),
   tagName: tagNameSchema.optional(),
   tagId: tagIdSchema.optional(),
   openIdList: z.array(z.string().min(1, 'OpenID不能为空')).max(50, '一次最多操作 50 个 openid').optional(),
   nextOpenId: z.string().optional(),
+  openId: z.string().min(1, 'OpenID不能为空').optional(),
 });
 
 export const tagMcpTool: McpTool = {
   name: 'wechat_tag',
-  description: '微信公众号标签管理 - 创建、编辑、删除标签，为用户批量打标签/取消标签',
+  description: '微信公众号标签管理 - 创建、编辑、删除标签，为用户批量打标签/取消标签，查询用户身上的标签',
   inputSchema: {
     action: z.enum([
       'create',
@@ -34,13 +36,15 @@ export const tagMcpTool: McpTool = {
       'delete',
       'batch_tagging',
       'batch_untagging',
-      'get_tag_users'
+      'get_tag_users',
+      'get_user_tags'
     ]),
     tagName: tagNameSchema.optional(),
     tagId: tagIdSchema.optional(),
     openIdList: z.array(z.string().min(1, 'OpenID不能为空')).max(50).optional()
       .describe('用户 OpenID 列表（批量打/取消标签时必填，一次最多 50 个）'),
     nextOpenId: z.string().optional().describe('分页游标：首次不填，下一页传上一页返回的 nextOpenId'),
+    openId: z.string().optional().describe('用户 OpenID（get_user_tags 时必需）'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = tagToolSchema.parse(params);
@@ -149,6 +153,21 @@ export const tagMcpTool: McpTool = {
           count: result.count,
           openids: result.data?.openid ?? [],
           nextOpenId: result.next_openid || null,
+        });
+      }
+
+      case 'get_user_tags': {
+        if (!validated.openId) {
+          throw new Error('get_user_tags 操作需要 openId 参数');
+        }
+
+        const result = await apiClient.getUserTagIds(validated.openId);
+        const tagIds = result.tagid_list ?? [];
+        return jsonResult({
+          action: 'get_user_tags',
+          openId: validated.openId,
+          count: tagIds.length,
+          tagIds,
         });
       }
 

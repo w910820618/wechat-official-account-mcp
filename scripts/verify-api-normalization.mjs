@@ -149,9 +149,27 @@ function clientReturning(payload) {
   assert.equal(sanitizeHtmlContent('options=bar'), 'options=bar', '清洗器不应改写普通文本');
   assert.doesNotMatch(sanitizeHtmlContent('<script>x</script>'), /script/, 'script 标签仍应移除');
 
+  // 临时素材下载：文件以 base64 返回，视频返回下载地址，JSON 错误抛出 errcode
   const { mediaUploadTool } = await import(path.join(root, 'dist/src/mcp-tool/tools/media-upload-tool.js'));
-  const got = await mediaUploadTool.handler({ action: 'get', mediaId: 'M' }, {});
-  assert.equal(JSON.parse(got.content[0].text).supported, false, '临时素材下载应如实返回 supported:false');
+  const dl = new WechatApiClient({ getAccessToken: async () => ({ accessToken: 't' }) });
+  let dlArgs;
+  dl.httpClient = {
+    get: async (p, cfg) => {
+      dlArgs = { p, cfg };
+      return { data: Buffer.from([0xff, 0xd8, 0xff]), headers: { 'content-type': 'image/jpeg', 'content-disposition': 'attachment; filename="a.jpg"' } };
+    },
+  };
+  const got = JSON.parse((await mediaUploadTool.handler({ action: 'get', mediaId: 'M' }, dl)).content[0].text);
+  assert.equal(dlArgs.p, '/cgi-bin/media/get', '临时素材下载应调用 /cgi-bin/media/get');
+  assert.equal(dlArgs.cfg.params.media_id, 'M');
+  assert.equal(dlArgs.cfg.responseType, 'arraybuffer', '下载需按二进制读取');
+  assert.equal(got.kind, 'file');
+  assert.equal(got.dataBase64, Buffer.from([0xff, 0xd8, 0xff]).toString('base64'), '文件内容应以 base64 返回');
+  assert.equal(got.fileName, 'a.jpg');
+  dl.httpClient = { get: async () => ({ data: Buffer.from('{"video_url":"http://v"}'), headers: { 'content-type': 'application/json' } }) };
+  assert.equal(JSON.parse((await mediaUploadTool.handler({ action: 'get', mediaId: 'M' }, dl)).content[0].text).videoUrl, 'http://v', '视频素材应返回 videoUrl');
+  dl.httpClient = { get: async () => ({ data: Buffer.from('{"errcode":40007,"errmsg":"invalid media_id"}'), headers: { 'content-type': 'text/plain' } }) };
+  await assert.rejects(() => mediaUploadTool.handler({ action: 'get', mediaId: 'M' }, dl), /\(40007\)/, '下载失败应抛出 errcode');
 
   // 永久素材：JSON 类型正常解析，图片/语音等二进制返回 binary 标记
   const c = new WechatApiClient({ getAccessToken: async () => ({ accessToken: 't' }) });

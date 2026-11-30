@@ -9,7 +9,7 @@ const mediaIdSchema = z.string().min(1, 'MediaID不能为空');
 export const customerServiceMcpTool: McpTool = {
   name: 'wechat_customer_service',
   description:
-    '微信公众号客服消息 - 发送客服消息（文本、图片、语音、视频等），获取聊天记录。' +
+    '微信公众号客服消息 - 发送客服消息（文本、图片、语音、视频等），下发“正在输入”状态，获取聊天记录。' +
     '仅认证账号可用；用户发消息后 48 小时内最多发送 5 条（菜单点击/关注/扫码场景为 1 分钟内 3 条）。' +
     'mpnews 类型已逐步停用，新账号请改用 mpnewsarticle + article_id。',
   inputSchema: {
@@ -21,7 +21,8 @@ export const customerServiceMcpTool: McpTool = {
       'send_music',
       'send_news',
       'send_mpnews',
-      'get_records'
+      'get_records',
+      'typing'
     ]),
     toUser: openIdSchema.optional(),
     content: z.string().optional(),
@@ -36,6 +37,8 @@ export const customerServiceMcpTool: McpTool = {
     endTime: z.number().int().positive().optional(),
     msgId: z.number().int().optional(),
     number: z.number().int().positive().optional(),
+    typingCommand: z.enum(['Typing', 'CancelTyping']).optional()
+      .describe('输入状态命令（typing 时使用，默认 Typing）：Typing(正在输入), CancelTyping(取消正在输入)'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = parseCustomerServiceParams(params);
@@ -252,6 +255,21 @@ export const customerServiceMcpTool: McpTool = {
           });
         }
 
+        case 'typing': {
+          if (!validated.toUser) {
+            throw new Error('typing 操作需要 toUser 参数（用户 OpenID）');
+          }
+
+          const command = validated.typingCommand ?? 'Typing';
+          await apiClient.sendTyping(validated.toUser, command);
+
+          return jsonResult({
+            action: 'typing',
+            toUser: validated.toUser,
+            command,
+          });
+        }
+
       default:
         throw new Error(`未知的操作: ${validated.action}`);
     }
@@ -269,7 +287,8 @@ function parseCustomerServiceParams(params: unknown) {
       'send_music',
       'send_news',
       'send_mpnews',
-      'get_records'
+      'get_records',
+      'typing'
     ]),
     toUser: z.string().min(1, 'OpenID不能为空').optional(),
     content: z.string().optional(),
@@ -284,5 +303,6 @@ function parseCustomerServiceParams(params: unknown) {
     endTime: z.number().int().positive().optional(),
     msgId: z.number().int().optional(),
     number: z.number().int().positive().optional(),
+    typingCommand: z.enum(['Typing', 'CancelTyping']).optional(),
   }).parse(params);
 }

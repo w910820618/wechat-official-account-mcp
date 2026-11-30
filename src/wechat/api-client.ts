@@ -19,7 +19,12 @@ export class WechatApiClient {
     });
 
     // 请求拦截器：自动添加 access_token
+    // 少数接口（如 /cgi-bin/clear_quota/v2）以 AppSecret 鉴权，不得携带 access_token，
+    // 调用方通过请求配置 skipAccessToken 显式跳过
     this.httpClient.interceptors.request.use(async (config) => {
+      if ((config as { skipAccessToken?: boolean }).skipAccessToken) {
+        return config;
+      }
       if (config.url && !config.url.includes('access_token=')) {
         const tokenInfo = await this.authManager.getAccessToken();
         const separator = config.url.includes('?') ? '&' : '?';
@@ -2325,5 +2330,529 @@ export class WechatApiClient {
       logger.error('Failed to change openid:', (error as any)?.message ?? String(error));
       throw error;
     }
+  }
+
+
+  // ==================== 通用调用（以下新增接口共用） ====================
+
+  /**
+   * 调用返回 JSON 的微信接口并统一处理 errcode。
+   * 错误信息格式与既有方法一致：`<label> failed: <errmsg> (<errcode>)`。
+   * 个别接口把 errcode 返回成字符串 "0"，因此按数值判断。
+   */
+  private async callJson<T = any>(
+    method: 'get' | 'post',
+    path: string,
+    label: string,
+    options: {
+      data?: unknown;
+      params?: Record<string, unknown>;
+      headers?: Record<string, string>;
+      skipAccessToken?: boolean;
+    } = {},
+  ): Promise<T> {
+    try {
+      const config = {
+        params: options.params,
+        headers: options.headers,
+        ...(options.skipAccessToken ? { skipAccessToken: true } : {}),
+      };
+      const response = method === 'get'
+        ? await this.httpClient.get(path, config)
+        : await this.httpClient.post(path, options.data ?? {}, config);
+      const data = response.data;
+
+      if (data && typeof data === 'object' && data.errcode !== undefined && Number(data.errcode) !== 0) {
+        throw new Error(`${label} failed: ${data.errmsg} (${data.errcode})`);
+      }
+
+      return data as T;
+    } catch (error) {
+      logger.error(`Failed to ${label}:`, (error as any)?.message ?? String(error));
+      throw error;
+    }
+  }
+
+  /**
+   * 以 multipart/form-data 上传单个文件并解析 JSON 结果
+   */
+  private async postFile<T = any>(
+    path: string,
+    label: string,
+    file: { field: string; data: Buffer; fileName: string; contentType?: string },
+    options: { params?: Record<string, unknown>; fields?: Record<string, string> } = {},
+  ): Promise<T> {
+    const formData = new FormData();
+    formData.append(file.field, file.data, {
+      filename: file.fileName,
+      ...(file.contentType ? { contentType: file.contentType } : {}),
+    });
+    for (const [key, value] of Object.entries(options.fields ?? {})) {
+      formData.append(key, value);
+    }
+    return this.callJson<T>('post', path, label, {
+      data: formData,
+      params: options.params,
+      headers: formData.getHeaders(),
+    });
+  }
+
+  /**
+   * 下载二进制素材。微信在出错或素材为视频时返回 JSON，其余情况返回文件流。
+   */
+  private async downloadBinary(path: string, label: string, params: Record<string, unknown>): Promise<
+    | { kind: 'video'; videoUrl: string }
+    | { kind: 'file'; contentType: string; fileName: string | null; data: Buffer }
+  > {
+    try {
+      const response = await this.httpClient.get(path, { params, responseType: 'arraybuffer' });
+      const headers = (response.headers ?? {}) as Record<string, string | undefined>;
+      const contentType = String(headers['content-type'] ?? 'application/octet-stream');
+      const buffer = Buffer.from(response.data);
+
+      if (/json|text\/plain/i.test(contentType)) {
+        const data = JSON.parse(buffer.toString('utf8'));
+        if (data.errcode !== undefined && Number(data.errcode) !== 0) {
+          throw new Error(`${label} failed: ${data.errmsg} (${data.errcode})`);
+        }
+        if (data.video_url) {
+          return { kind: 'video', videoUrl: data.video_url };
+        }
+        throw new Error(`${label} failed: 微信返回了无法识别的 JSON 响应`);
+      }
+
+      const disposition = String(headers['content-disposition'] ?? '');
+      const fileName = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? null;
+      return { kind: 'file', contentType, fileName, data: buffer };
+    } catch (error) {
+      logger.error(`Failed to ${label}:`, (error as any)?.message ?? String(error));
+      throw error;
+    }
+  }
+
+  // ==================== 基础接口 / openApi 管理（补充） ====================
+
+  /**
+   * 获取微信推送服务器 IP（微信向开发者服务器推送消息的来源地址）
+   */
+  async getCallbackIp(): Promise<{ ip_list: string[] }> {
+    return this.callJson('get', '/cgi-bin/getcallbackip', 'get callback ip');
+  }
+
+  /**
+   * 网络通信检测：检测微信服务器到开发者回调地址的 DNS 解析与连通性
+   */
+  async checkCallback(action: 'dns' | 'ping' | 'all', checkOperator: 'CHINANET' | 'UNICOM' | 'CAP' | 'DEFAULT'): Promise<{
+    dns?: Array<{ ip: string; real_operator: string }>;
+    ping?: Array<{ ip: string; from_operator: string; package_loss: string; time?: string }>;
+  }> {
+    return this.callJson('post', '/cgi-bin/callback/check', 'check callback', {
+      data: { action, check_operator: checkOperator },
+    });
+  }
+
+  /**
+   * 使用 AppSecret 重置全部接口的每日调用次数（不依赖 access_token，access_token 失效时也可用）
+   * 与 clearQuota 共用每月 10 次的清零机会
+   */
+  async clearQuotaByAppSecret(): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/cgi-bin/clear_quota/v2', 'clear quota by appsecret', {
+      params: {
+        appid: this.authManager.getAppId(),
+        appsecret: this.authManager.getAppSecret(),
+      },
+      skipAccessToken: true,
+    });
+  }
+
+  /**
+   * 获取 JS-SDK / 卡券的临时票据（api_ticket）
+   */
+  async getTicket(type: 'jsapi' | 'wx_card'): Promise<{ ticket: string; expires_in: number }> {
+    return this.callJson('get', '/cgi-bin/ticket/getticket', 'get ticket', { params: { type } });
+  }
+
+  // ==================== 草稿 / 发布（补充） ====================
+
+  /**
+   * 查询草稿箱开关状态（checkonly=1，不改变状态）。官方已标注该接口废弃
+   */
+  async getDraftSwitchStatus(): Promise<{ is_open: number }> {
+    return this.callJson('post', '/cgi-bin/draft/switch', 'get draft switch status', { params: { checkonly: 1 } });
+  }
+
+  /**
+   * 开启草稿箱。开启后不可关闭。官方已标注该接口废弃
+   */
+  async openDraftSwitch(): Promise<{ is_open: number }> {
+    return this.callJson('post', '/cgi-bin/draft/switch', 'open draft switch');
+  }
+
+  /**
+   * 获取已发布图文信息
+   */
+  async getPublishedArticle(articleId: string): Promise<{
+    news_item: Array<{
+      title: string;
+      author?: string;
+      digest?: string;
+      content?: string;
+      content_source_url?: string;
+      thumb_media_id?: string;
+      thumb_url?: string;
+      need_open_comment?: number;
+      only_fans_can_comment?: number;
+      url?: string;
+      is_deleted?: boolean;
+    }>;
+  }> {
+    return this.callJson('post', '/cgi-bin/freepublish/getarticle', 'get published article', {
+      data: { article_id: articleId },
+    });
+  }
+
+  // ==================== 素材（补充） ====================
+
+  /**
+   * 下载临时素材。视频素材返回 video_url，其余返回文件内容
+   */
+  async downloadTempMedia(mediaId: string) {
+    return this.downloadBinary('/cgi-bin/media/get', 'download temp media', { media_id: mediaId });
+  }
+
+  /**
+   * 下载 JSSDK uploadVoice 上传的高清语音素材（speex 格式，16K 采样率）
+   */
+  async downloadHdVoice(mediaId: string) {
+    return this.downloadBinary('/cgi-bin/media/get/jssdk', 'download hd voice', { media_id: mediaId });
+  }
+
+  /**
+   * 上传群发用的图文消息素材（官方已建议改用草稿箱）
+   */
+  async uploadNewsForMass(articles: Array<{
+    title: string;
+    thumb_media_id: string;
+    content: string;
+    author?: string;
+    content_source_url?: string;
+    digest?: string;
+    show_cover_pic?: number;
+    need_open_comment?: number;
+    only_fans_can_comment?: number;
+  }>): Promise<{ type: string; media_id: string; created_at: number | string }> {
+    return this.callJson('post', '/cgi-bin/media/uploadnews', 'upload news for mass', { data: { articles } });
+  }
+
+  // ==================== 菜单 / 用户（补充） ====================
+
+  /**
+   * 测试个性化菜单匹配结果
+   * @param userId 粉丝的 OpenID 或微信号
+   */
+  async tryMatchMenu(userId: string): Promise<{ button: Array<Record<string, unknown>> }> {
+    return this.callJson('post', '/cgi-bin/menu/trymatch', 'try match menu', { data: { user_id: userId } });
+  }
+
+  /**
+   * 获取用户身上的标签列表
+   */
+  async getUserTagIds(openId: string): Promise<{ tagid_list: number[] }> {
+    return this.callJson('post', '/cgi-bin/tags/getidlist', 'get user tag ids', { data: { openid: openId } });
+  }
+
+  // ==================== 客服（补充） ====================
+
+  /**
+   * 下发或取消客服输入状态
+   */
+  async sendTyping(openId: string, command: 'Typing' | 'CancelTyping'): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/cgi-bin/message/custom/typing', 'send typing', {
+      data: { touser: openId, command },
+    });
+  }
+
+  /**
+   * 获取在线客服列表
+   */
+  async getOnlineKfList(): Promise<{
+    kf_online_list: Array<{
+      kf_account: string;
+      status: number;
+      kf_id: number | string;
+      accepted_case: number;
+      kf_openid?: string;
+    }>;
+  }> {
+    return this.callJson('get', '/cgi-bin/customservice/getonlinekflist', 'get online kf list');
+  }
+
+  /**
+   * 邀请个人微信号绑定客服账号
+   */
+  async inviteKfWorker(kfAccount: string, inviteWx: string): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/customservice/kfaccount/inviteworker', 'invite kf worker', {
+      data: { kf_account: kfAccount, invite_wx: inviteWx },
+    });
+  }
+
+  /**
+   * 设置客服头像（jpg，建议 640*640）
+   */
+  async uploadKfHeadImg(kfAccount: string, image: Buffer, fileName: string): Promise<{ errcode: number; errmsg: string }> {
+    return this.postFile('/customservice/kfaccount/uploadheadimg', 'upload kf head img',
+      { field: 'media', data: image, fileName },
+      { params: { kf_account: kfAccount } });
+  }
+
+  /**
+   * 创建客服会话
+   */
+  async createKfSession(kfAccount: string, openId: string): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/customservice/kfsession/create', 'create kf session', {
+      data: { kf_account: kfAccount, openid: openId },
+    });
+  }
+
+  /**
+   * 关闭客服会话
+   */
+  async closeKfSession(kfAccount: string, openId: string): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/customservice/kfsession/close', 'close kf session', {
+      data: { kf_account: kfAccount, openid: openId },
+    });
+  }
+
+  /**
+   * 获取客户当前的会话状态
+   */
+  async getKfSession(openId: string): Promise<{ createtime?: number; kf_account?: string }> {
+    return this.callJson('get', '/customservice/kfsession/getsession', 'get kf session', { params: { openid: openId } });
+  }
+
+  /**
+   * 获取指定客服的会话列表
+   */
+  async getKfSessionList(kfAccount: string): Promise<{ sessionlist: Array<{ createtime: number; openid: string }> }> {
+    return this.callJson('get', '/customservice/kfsession/getsessionlist', 'get kf session list', {
+      params: { kf_account: kfAccount },
+    });
+  }
+
+  /**
+   * 获取未接入会话列表
+   */
+  async getKfWaitCase(): Promise<{ count: number; waitcaselist: Array<{ latest_time: number; openid: string }> }> {
+    return this.callJson('get', '/customservice/kfsession/getwaitcase', 'get kf wait case');
+  }
+
+  // ==================== 群发（补充） ====================
+
+  /**
+   * 查询群发消息发送状态
+   */
+  async getMassStatus(msgId: string): Promise<{ msg_id: string | number; msg_status: string }> {
+    return this.callJson('post', '/cgi-bin/message/mass/get', 'get mass status', { data: { msg_id: msgId } });
+  }
+
+  /**
+   * 获取群发速度
+   */
+  async getMassSpeed(): Promise<{ speed: number; realspeed: number }> {
+    return this.callJson('post', '/cgi-bin/message/mass/speed/get', 'get mass speed');
+  }
+
+  /**
+   * 设置群发速度（0=80w/分钟，1=60w，2=45w，3=30w，4=10w）
+   */
+  async setMassSpeed(speed: number): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/cgi-bin/message/mass/speed/set', 'set mass speed', { data: { speed } });
+  }
+
+  // ==================== 数据统计（补充） ====================
+
+  /** 获取消息发送分时数据（跨度 1 天） */
+  async getUpstreamMsgHour(beginDate: string, endDate: string) {
+    return this.postDatacube('getupstreammsghour', beginDate, endDate);
+  }
+
+  /** 获取消息发送周数据 */
+  async getUpstreamMsgWeek(beginDate: string, endDate: string) {
+    return this.postDatacube('getupstreammsgweek', beginDate, endDate);
+  }
+
+  /** 获取消息发送月数据 */
+  async getUpstreamMsgMonth(beginDate: string, endDate: string) {
+    return this.postDatacube('getupstreammsgmonth', beginDate, endDate);
+  }
+
+  /** 获取消息发送分布数据（跨度最多 15 天） */
+  async getUpstreamMsgDist(beginDate: string, endDate: string) {
+    return this.postDatacube('getupstreammsgdist', beginDate, endDate);
+  }
+
+  /** 获取消息发送分布周数据 */
+  async getUpstreamMsgDistWeek(beginDate: string, endDate: string) {
+    return this.postDatacube('getupstreammsgdistweek', beginDate, endDate);
+  }
+
+  /** 获取消息发送分布月数据 */
+  async getUpstreamMsgDistMonth(beginDate: string, endDate: string) {
+    return this.postDatacube('getupstreammsgdistmonth', beginDate, endDate);
+  }
+
+  /** 获取图文阅读分时数据（跨度 1 天） */
+  async getUserReadHour(beginDate: string, endDate: string) {
+    return this.postDatacube('getuserreadhour', beginDate, endDate);
+  }
+
+  /** 获取图文转发分时数据（跨度 1 天） */
+  async getUserShareHour(beginDate: string, endDate: string) {
+    return this.postDatacube('getusersharehour', beginDate, endDate);
+  }
+
+  // ==================== 智能接口：AI 开放接口 ====================
+
+  /**
+   * 微信翻译（源内容 utf8，最大 600Byte；请求体为纯文本）
+   */
+  async translateContent(content: string, from: 'zh_CN' | 'en_US', to: 'zh_CN' | 'en_US'): Promise<{
+    from_content: string;
+    to_content: string;
+  }> {
+    return this.callJson('post', '/cgi-bin/media/voice/translatecontent', 'translate content', {
+      data: content,
+      params: { lfrom: from, lto: to },
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
+
+  /**
+   * 上传语音文件做语音识别（仅支持 mp3，16k，单声道，最大 1M）
+   */
+  async addVoiceForRecognition(voiceId: string, voice: Buffer, fileName: string, lang?: 'zh_CN' | 'en_US'): Promise<{
+    errcode: number | string;
+    errmsg: string;
+  }> {
+    return this.postFile('/cgi-bin/media/voice/addvoicetorecofortext', 'add voice for recognition',
+      { field: 'media', data: voice, fileName },
+      { params: { format: 'mp3', voice_id: voiceId, ...(lang ? { lang } : {}) } });
+  }
+
+  /**
+   * 获取语音识别结果（上传后需等待片刻，建议 10 秒内查询）
+   */
+  async queryVoiceRecognition(voiceId: string, lang?: 'zh_CN' | 'en_US'): Promise<{ result: string }> {
+    return this.callJson('post', '/cgi-bin/media/voice/queryrecoresultfortext', 'query voice recognition', {
+      params: { voice_id: voiceId, ...(lang ? { lang } : {}) },
+    });
+  }
+
+  // ==================== 智能接口：OCR 与图像处理 ====================
+
+  /**
+   * 调用 OCR / 图像处理接口。图片来源二选一：imgUrl（公网可访问的图片地址）或 image（文件内容）
+   * @param path 如 /cv/ocr/idcard、/cv/img/aicrop
+   * @param extraFields 额外的 form 字段（如 aicrop 的 ratios）；以 imgUrl 调用时作为查询参数传递
+   */
+  async callVision<T = any>(
+    path: string,
+    source: { imgUrl?: string; image?: { data: Buffer; fileName: string } },
+    extraFields: Record<string, string> = {},
+  ): Promise<T> {
+    const label = `call ${path}`;
+    if (source.image) {
+      return this.postFile<T>(path, label,
+        { field: 'img', data: source.image.data, fileName: source.image.fileName },
+        { fields: extraFields });
+    }
+    if (!source.imgUrl) {
+      throw new Error('图片来源缺失：需要提供 imgUrl 或图片文件');
+    }
+    return this.callJson<T>('post', path, label, { params: { img_url: source.imgUrl, ...extraFields } });
+  }
+
+  // ==================== 微信门店（门店小程序） ====================
+
+  /** 拉取门店小程序类目 */
+  async getMerchantCategory(): Promise<{ data: { all_category_info: { categories: Array<Record<string, unknown>> } } }> {
+    return this.callJson('get', '/wxa/get_merchant_category', 'get merchant category');
+  }
+
+  /** 创建门店小程序（提交审核） */
+  async applyMerchant(body: Record<string, unknown>): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/wxa/apply_merchant', 'apply merchant', { data: body });
+  }
+
+  /** 获取门店小程序审核结果 */
+  async getMerchantAuditInfo(auditId: number): Promise<{ data: { audit_id: number; status: number; reason: string | number } }> {
+    return this.callJson('get', '/wxa/get_merchant_audit_info', 'get merchant audit info', { params: { audit_id: auditId } });
+  }
+
+  /** 修改门店小程序信息（头像、简介） */
+  async modifyMerchant(headimgMediaId: string, intro: string): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/wxa/modify_merchant', 'modify merchant', {
+      data: { headimg_mediaid: headimgMediaId, intro },
+    });
+  }
+
+  /**
+   * 获取省市区信息。该接口不用 errcode，而以 status 非 0 表示失败
+   */
+  async getDistrict(): Promise<{ status: number; message: string; data_version: string; result: Array<Array<Record<string, unknown>>> }> {
+    const data = await this.callJson('get', '/wxa/get_district', 'get district');
+    if (data && typeof data === 'object' && 'status' in data && Number(data.status) !== 0) {
+      throw new Error(`get district failed: ${data.message} (${data.status})`);
+    }
+    return data;
+  }
+
+  /** 搜索门店地图信息 */
+  async searchMapPoi(districtId: number, keyword: string): Promise<{ data: { item: Array<Record<string, unknown>> } }> {
+    return this.callJson('post', '/wxa/search_map_poi', 'search map poi', {
+      data: { districtid: districtId, keyword },
+    });
+  }
+
+  /** 在腾讯地图中创建门店 */
+  async createMapPoi(body: Record<string, unknown>): Promise<{ data: { base_id: number; rich_id: number } }> {
+    return this.callJson('post', '/wxa/create_map_poi', 'create map poi', { data: body });
+  }
+
+  /** 新增门店 */
+  async addStore(body: Record<string, unknown>): Promise<{ data: { audit_id: number } }> {
+    return this.callJson('post', '/wxa/add_store', 'add store', { data: body });
+  }
+
+  /** 获取门店详情 */
+  async getStoreInfo(poiId: string): Promise<{ business?: Record<string, unknown> }> {
+    return this.callJson('post', '/wxa/get_store_info', 'get store info', { data: { poi_id: poiId } });
+  }
+
+  /** 获取门店列表 */
+  async getStoreList(offset: number, limit: number): Promise<{
+    business_list: Array<Record<string, unknown>>;
+    total_count: number;
+  }> {
+    return this.callJson('post', '/wxa/get_store_list', 'get store list', { data: { offset, limit } });
+  }
+
+  /** 更新门店信息 */
+  async updateStore(body: Record<string, unknown>): Promise<{ data: { has_audit_id: number; audit_id: number } }> {
+    return this.callJson('post', '/wxa/update_store', 'update store', { data: body });
+  }
+
+  /** 删除门店 */
+  async deleteStore(poiId: string): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/wxa/del_store', 'delete store', { data: { poi_id: poiId } });
+  }
+
+  // ==================== 微信就医助手 ====================
+
+  /**
+   * 下发就医助手消息（需先在公众平台申请开通就医助手能力）
+   */
+  async sendChannelMsg(body: Record<string, unknown>): Promise<{ errcode: number; errmsg: string }> {
+    return this.callJson('post', '/cityservice/sendchannelmsg', 'send channel msg', { data: body });
   }
 }

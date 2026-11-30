@@ -5,9 +5,12 @@ import FormData from 'form-data';
 import { mediaIdSchema, FILE_SIZE_LIMITS, validateFilePath } from '../../utils/validation.js';
 import { jsonResult } from '../json-result.js';
 
+/** 下载的素材以 base64 内联返回的上限 */
+const MAX_INLINE_DOWNLOAD_BYTES = 5 * 1024 * 1024;
+
 // 媒体上传工具参数Schema
 const mediaUploadToolSchema = z.object({
-  action: z.enum(['upload', 'get', 'list']),
+  action: z.enum(['upload', 'get', 'list', 'get_hd_voice']),
   type: z.enum(['image', 'voice', 'video', 'thumb']).optional(),
   filePath: z.string().max(512, '文件路径过长').optional(),
   fileData: z.string().max(10485760, '文件数据过大').optional(), // 10MB base64 限制
@@ -93,13 +96,45 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
       });
     }
 
-    case 'get': {
-      // 该接口返回二进制流，工具通道只能回传文本，不能假装下载成功
+    case 'get':
+    case 'get_hd_voice': {
+      if (!mediaId) {
+        throw new Error(`${action} 需要提供 mediaId`);
+      }
+
+      const result = action === 'get'
+        ? await apiClient.downloadTempMedia(mediaId)
+        : await apiClient.downloadHdVoice(mediaId);
+
+      // 视频素材微信只返回下载地址
+      if (result.kind === 'video') {
+        return jsonResult({
+          action,
+          mediaId,
+          kind: 'video',
+          videoUrl: result.videoUrl,
+          contentType: null,
+          fileName: null,
+          size: null,
+          dataBase64: null,
+        });
+      }
+
+      // 文件内容以 base64 回传；过大的文件不内联，避免撑爆工具返回
+      const inline = result.data.length <= MAX_INLINE_DOWNLOAD_BYTES;
       return jsonResult({
-        action: 'get',
-        mediaId: mediaId ?? null,
-        supported: false,
-        reason: '临时素材下载返回二进制流，当前工具通道不支持；临时素材 3 天后失效，长期使用请改用永久素材',
+        action,
+        mediaId,
+        kind: 'file',
+        videoUrl: null,
+        contentType: result.contentType,
+        fileName: result.fileName,
+        size: result.data.length,
+        dataBase64: inline ? result.data.toString('base64') : null,
+        ...(inline ? {} : {
+          reason: `文件 ${(result.data.length / 1024 / 1024).toFixed(2)}MB 超过内联上限 ` +
+            `${MAX_INLINE_DOWNLOAD_BYTES / 1024 / 1024}MB，未返回内容`,
+        }),
       });
     }
 
@@ -124,12 +159,15 @@ export const mediaUploadTool: McpTool = {
   name: 'wechat_media_upload',
   description: '上传和管理微信公众号临时素材（图片、语音、视频、缩略图）',
   inputSchema: {
-    action: z.enum(['upload', 'get', 'list']).describe('操作类型：upload-上传素材, get-获取素材, list-列表素材'),
+    action: z.enum(['upload', 'get', 'list', 'get_hd_voice']).describe(
+      '操作类型：upload-上传素材, get-下载临时素材（图片/语音以 base64 返回，视频返回下载地址）, ' +
+      'list-列表素材（微信无此接口）, get_hd_voice-下载 JSSDK 上传的高清语音素材（speex）'
+    ),
     type: z.enum(['image', 'voice', 'video', 'thumb']).optional().describe('素材类型：image-图片, voice-语音, video-视频, thumb-缩略图'),
     filePath: z.string().optional().describe('本地文件路径（upload操作可选）'),
     fileData: z.string().optional().describe('Base64编码的文件数据（upload操作可选，与filePath二选一）'),
     fileName: z.string().optional().describe('文件名（upload操作可选）'),
-    mediaId: z.string().optional().describe('媒体文件ID（get操作必需）'),
+    mediaId: z.string().optional().describe('媒体文件ID（get、get_hd_voice 操作必需）'),
     title: z.string().optional().describe('视频素材的标题（video类型upload操作可选）'),
     introduction: z.string().optional().describe('视频素材的描述（video类型upload操作可选）')
   },

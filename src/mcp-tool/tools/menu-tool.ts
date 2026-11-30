@@ -7,7 +7,7 @@ const menuIdSchema = z.number().int().positive('菜单ID必须为正整数');
 
 export const menuMcpTool: McpTool = {
   name: 'wechat_menu',
-  description: '微信公众号自定义菜单管理 - 创建、查询、删除菜单，支持个性化菜单',
+  description: '微信公众号自定义菜单管理 - 创建、查询、删除菜单，支持个性化菜单及其匹配测试',
   inputSchema: {
     action: z.enum([
       'create',
@@ -15,10 +15,12 @@ export const menuMcpTool: McpTool = {
       'delete',
       'add_conditional',
       'delete_conditional',
-      'get_selfmenu_info'
+      'get_selfmenu_info',
+      'try_match'
     ]),
     menuData: z.record(z.unknown()).optional(),
     menuId: menuIdSchema.optional(),
+    userId: z.string().min(1).optional().describe('粉丝的 OpenID 或微信号（try_match 时必需）'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = parseMenuParams(params);
@@ -89,6 +91,18 @@ export const menuMcpTool: McpTool = {
         });
       }
 
+      case 'try_match': {
+        if (!validated.userId) {
+          throw new Error('try_match 操作需要 userId 参数（粉丝 OpenID 或微信号）');
+        }
+        const result = await apiClient.tryMatchMenu(validated.userId);
+        return jsonResult({
+          action: 'try_match',
+          userId: validated.userId,
+          buttons: result.button ?? [],
+        });
+      }
+
       default:
         throw new Error(`未知的操作: ${validated.action}`);
     }
@@ -104,9 +118,11 @@ function parseMenuParams(params: unknown) {
       'delete',
       'add_conditional',
       'delete_conditional',
-      'get_selfmenu_info'
+      'get_selfmenu_info',
+      'try_match'
     ]),
     menuData: z.record(z.unknown()).optional(),
     menuId: z.number().int().positive('菜单ID必须为正整数').optional(),
+    userId: z.string().min(1, 'userId 不能为空').optional(),
   }).parse(params);
 }

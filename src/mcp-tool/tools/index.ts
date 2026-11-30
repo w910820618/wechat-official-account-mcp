@@ -21,6 +21,11 @@ import { blacklistMcpTool } from './blacklist-tool.js';
 import { kfAccountMcpTool } from './kf-account-tool.js';
 import { accountMcpTool } from './account-tool.js';
 import { productCardMcpTool } from './product-card-tool.js';
+import { kfSessionMcpTool } from './kf-session-tool.js';
+import { aiMcpTool } from './ai-tool.js';
+import { ocrMcpTool } from './ocr-tool.js';
+import { storeMcpTool } from './store-tool.js';
+import { medicalMcpTool } from './medical-tool.js';
 
 /**
  * 所有微信公众号 MCP 工具
@@ -72,6 +77,13 @@ export const mcpTools: McpTool[] = [
   kfAccountMcpTool,
   accountMcpTool,
   productCardMcpTool,
+
+  // 客服会话、智能接口、门店、就医助手
+  kfSessionMcpTool,
+  aiMcpTool,
+  ocrMcpTool,
+  storeMcpTool,
+  medicalMcpTool,
 ];
 
 /**
@@ -111,6 +123,11 @@ export const TOOL_ANNOTATIONS: Record<string, McpToolAnnotations> = {
   wechat_kf_account: { title: '客服账号管理', readOnlyHint: false, destructiveHint: true },
   wechat_account: { title: '账号与接口管理', readOnlyHint: false, destructiveHint: false },
   wechat_product_card: { title: '商品卡片 DOM 获取', readOnlyHint: true, destructiveHint: false },
+  wechat_kf_session: { title: '客服会话控制', readOnlyHint: false, destructiveHint: true },
+  wechat_ai: { title: 'AI 开放接口（翻译/语音识别）', readOnlyHint: false, destructiveHint: false },
+  wechat_ocr: { title: 'OCR 识别与图像处理', readOnlyHint: true, destructiveHint: false },
+  wechat_store: { title: '微信门店（门店小程序）', readOnlyHint: false, destructiveHint: true },
+  wechat_medical: { title: '微信就医助手消息推送', readOnlyHint: false, destructiveHint: false },
 };
 
 export {
@@ -136,4 +153,9 @@ export {
   kfAccountMcpTool,
   accountMcpTool,
   productCardMcpTool,
+  kfSessionMcpTool,
+  aiMcpTool,
+  ocrMcpTool,
+  storeMcpTool,
+  medicalMcpTool,
 };

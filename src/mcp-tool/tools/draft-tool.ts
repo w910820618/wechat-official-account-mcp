@@ -5,7 +5,7 @@ import { jsonResult } from '../json-result.js';
 
 // 草稿工具参数 Schema
 const draftToolSchema = z.object({
-  action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count']),
+  action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count', 'switch_status', 'switch_open']),
   mediaId: mediaIdSchema.optional(),
   index: z.number().int().min(0).optional(),
   articles: z.array(draftArticleSchema).optional(),
@@ -255,6 +255,24 @@ async function handleDraftOperations(
       });
     }
 
+    case 'switch_status': {
+      const result = await apiClient.getDraftSwitchStatus();
+
+      return jsonResult({
+        action: 'switch_status',
+        isOpen: result.is_open === undefined ? null : result.is_open === 1,
+      });
+    }
+
+    case 'switch_open': {
+      const result = await apiClient.openDraftSwitch();
+
+      return jsonResult({
+        action: 'switch_open',
+        isOpen: result.is_open === undefined ? null : result.is_open === 1,
+      });
+    }
+
     default:
       throw new Error(`Unknown action: ${action}`);
   }
@@ -292,7 +310,7 @@ export const draftTool: WechatToolDefinition = {
     properties: {
       action: {
         type: 'string',
-        enum: ['add', 'update', 'get', 'delete', 'list', 'count'],
+        enum: ['add', 'update', 'get', 'delete', 'list', 'count', 'switch_status', 'switch_open'],
         description: '操作类型',
       },
       mediaId: {
@@ -316,7 +334,10 @@ export const draftMcpTool: McpTool = {
   name: 'wechat_draft',
   description: '管理微信公众号草稿。支持图文消息（news）与图片消息（newspic），图片消息可挂商品卡片。',
   inputSchema: {
-    action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count']).describe('操作类型：add(创建), update(更新), get(获取), delete(删除), list(列表), count(统计)'),
+    action: z.enum(['add', 'update', 'get', 'delete', 'list', 'count', 'switch_status', 'switch_open']).describe(
+      '操作类型：add(创建), update(更新), get(获取), delete(删除), list(列表), count(统计), ' +
+      'switch_status(查询草稿箱开关状态，官方已废弃), switch_open(开启草稿箱，开启后不可关闭，官方已废弃)'
+    ),
     mediaId: z.string().optional().describe('草稿 Media ID（get、update、delete 时必需）'),
     index: z.number().int().min(0).optional().describe('草稿中的文章索引（update 时必需）'),
     articles: z.array(draftArticleSchema).optional().describe(

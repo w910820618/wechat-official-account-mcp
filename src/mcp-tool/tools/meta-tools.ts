@@ -6,14 +6,15 @@ import { jsonResult, failureResult } from '../json-result.js';
 /**
  * search_actions —— 检索本服务支持的全部动作
  *
- * 长尾能力（菜单、二维码、短链、客服账号、账号配额、自动回复、商品卡片等）
+ * 长尾能力（菜单、二维码、短链、客服账号与会话、账号配额、自动回复、商品卡片、OCR、门店等）
  * 不单独建工具，统一从这里检索后用 execute_read_action / execute_write_action 执行。
  */
 export const searchActionsTool: McpTool = {
   name: 'search_actions',
   description:
     '检索微信公众号服务支持的动作，返回动作 ID、读写模式与说明。' +
-    '用于查找未单独建工具的长尾能力（菜单、二维码、短链、客服账号、账号配额、自动回复、商品卡片、认证配置等）。' +
+    '用于查找未单独建工具的长尾能力（菜单、二维码、短链、客服账号与会话、账号配额、自动回复、商品卡片、认证配置、' +
+    'OCR 识别、翻译与语音识别、微信门店、就医助手等）。' +
     '本工具不修改任何数据，不调用微信接口。返回 JSON。',
   inputSchema: {
     query: z.string().min(1).describe('检索关键词，支持中英文，多个关键词以空格分隔（AND 语义），例如「菜单」「统计 阅读」「comment」'),

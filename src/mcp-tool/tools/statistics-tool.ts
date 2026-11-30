@@ -30,7 +30,21 @@ const LEGACY_ACTIONS = [
   'get_interface_summary_hour',
 ] as const;
 
-const STATISTICS_ACTIONS = [...NEW_ACTIONS, ...LEGACY_ACTIONS] as const;
+/**
+ * 消息发送（上行消息）与图文分时统计接口
+ */
+const MESSAGE_ACTIONS = [
+  'get_upstream_message_hour',
+  'get_upstream_message_week',
+  'get_upstream_message_month',
+  'get_upstream_message_dist',
+  'get_upstream_message_dist_week',
+  'get_upstream_message_dist_month',
+  'get_user_read_hour',
+  'get_user_share_hour',
+] as const;
+
+const STATISTICS_ACTIONS = [...NEW_ACTIONS, ...LEGACY_ACTIONS, ...MESSAGE_ACTIONS] as const;
 
 // 无需日期参数的操作
 const NO_DATE_ACTIONS: readonly string[] = [];
@@ -48,7 +62,17 @@ const MAX_SPAN_DAYS: Record<string, number> = {
   get_interface_summary: 30,
   get_interface_summary_hour: 1,
   get_upstream_message: 7,
+  get_upstream_message_hour: 1,
+  get_upstream_message_dist: 15,
+  get_user_read_hour: 1,
+  get_user_share_hour: 1,
 };
+
+/** 分布类接口文档把 list 写成对象，实际也可能是数组，统一成数组 */
+function asList(list: unknown): any[] {
+  if (Array.isArray(list)) return list;
+  return list && typeof list === 'object' ? [list] : [];
+}
 
 function parseStatisticsParams(params: unknown) {
   return z.object({
@@ -84,7 +108,7 @@ function assertDateRange(action: string, beginDate?: string, endDate?: string): 
 export const statisticsMcpTool: McpTool = {
   name: 'wechat_statistics',
   description:
-    '微信公众号数据统计分析 - 获取发表内容、消息、接口等数据。' +
+    '微信公众号数据统计分析 - 获取发表内容、消息发送、图文分时、接口等数据。' +
     '「发表内容」系列（get_article_read / get_article_share / get_biz_summary / get_article_total_detail）' +
     '数据自 2025-11-01 起、仅认证账号可用；旧图文统计系列官方已标注停止维护。',
   inputSchema: {
@@ -92,7 +116,10 @@ export const statisticsMcpTool: McpTool = {
       '操作类型。发表内容系列：get_article_read(每日阅读), get_article_share(每日分享), ' +
       'get_biz_summary(概况总数据,最多30天), get_article_total_detail(发表详细数据)。' +
       '旧图文系列（官方已标注停止维护）：get_article_summary, get_article_total, get_user_read, ' +
-      'get_user_share, get_upstream_message, get_interface_summary, get_interface_summary_hour'
+      'get_user_share, get_upstream_message, get_interface_summary, get_interface_summary_hour。' +
+      '消息发送系列：get_upstream_message_hour(分时,1天), get_upstream_message_week(周), get_upstream_message_month(月), ' +
+      'get_upstream_message_dist(分布,最多15天), get_upstream_message_dist_week(分布周), get_upstream_message_dist_month(分布月)。' +
+      '图文分时：get_user_read_hour(阅读分时,1天), get_user_share_hour(转发分时,1天)'
     ),
     beginDate: dateSchema.optional().describe('起始日期 YYYY-MM-DD'),
     endDate: dateSchema.optional().describe('结束日期 YYYY-MM-DD（最大值为昨日）'),
@@ -415,6 +442,103 @@ export const statisticsMcpTool: McpTool = {
           total: result.list.length,
           truncated: result.list.length > items.length,
           items,
+        });
+      }
+
+      // ==================== 消息发送与图文分时 ====================
+
+      case 'get_upstream_message_hour':
+      case 'get_upstream_message_week':
+      case 'get_upstream_message_month': {
+        const fetcher = {
+          get_upstream_message_hour: () => apiClient.getUpstreamMsgHour(validated.beginDate!, validated.endDate!),
+          get_upstream_message_week: () => apiClient.getUpstreamMsgWeek(validated.beginDate!, validated.endDate!),
+          get_upstream_message_month: () => apiClient.getUpstreamMsgMonth(validated.beginDate!, validated.endDate!),
+        }[action];
+        const result = await fetcher();
+        const list = asList(result.list);
+
+        return jsonResult({
+          action,
+          beginDate: validated.beginDate!,
+          endDate: validated.endDate!,
+          count: list.length,
+          items: list.map(item => ({
+            refDate: item.ref_date,
+            refHour: item.ref_hour ?? null,
+            msgType: item.msg_type ?? null,
+            msgUser: item.msg_user ?? null,
+            msgCount: item.msg_count ?? null,
+          })),
+        });
+      }
+
+      case 'get_upstream_message_dist':
+      case 'get_upstream_message_dist_week':
+      case 'get_upstream_message_dist_month': {
+        const fetcher = {
+          get_upstream_message_dist: () => apiClient.getUpstreamMsgDist(validated.beginDate!, validated.endDate!),
+          get_upstream_message_dist_week: () => apiClient.getUpstreamMsgDistWeek(validated.beginDate!, validated.endDate!),
+          get_upstream_message_dist_month: () => apiClient.getUpstreamMsgDistMonth(validated.beginDate!, validated.endDate!),
+        }[action];
+        const result = await fetcher();
+        const list = asList(result.list);
+
+        return jsonResult({
+          action,
+          beginDate: validated.beginDate!,
+          endDate: validated.endDate!,
+          count: list.length,
+          items: list.map(item => ({
+            refDate: item.ref_date,
+            // 发送数量区间：0=0, 1=1-5, 2=6-10, 3=10 次以上
+            countInterval: item.count_interval ?? null,
+            msgUser: item.msg_user ?? null,
+          })),
+        });
+      }
+
+      case 'get_user_read_hour': {
+        const result = await apiClient.getUserReadHour(validated.beginDate!, validated.endDate!);
+        const list = asList(result.list);
+
+        return jsonResult({
+          action: 'get_user_read_hour',
+          beginDate: validated.beginDate!,
+          endDate: validated.endDate!,
+          count: list.length,
+          items: list.map(item => ({
+            refDate: item.ref_date,
+            refHour: item.ref_hour ?? null,
+            userSource: item.user_source ?? null,
+            intPageReadUser: item.int_page_read_user ?? null,
+            intPageReadCount: item.int_page_read_count ?? null,
+            oriPageReadUser: item.ori_page_read_user ?? null,
+            oriPageReadCount: item.ori_page_read_count ?? null,
+            shareUser: item.share_user ?? null,
+            shareCount: item.share_count ?? null,
+            addToFavUser: item.add_to_fav_user ?? null,
+            addToFavCount: item.add_to_fav_count ?? null,
+          })),
+        });
+      }
+
+      case 'get_user_share_hour': {
+        const result = await apiClient.getUserShareHour(validated.beginDate!, validated.endDate!);
+        const list = asList(result.list);
+
+        return jsonResult({
+          action: 'get_user_share_hour',
+          beginDate: validated.beginDate!,
+          endDate: validated.endDate!,
+          count: list.length,
+          items: list.map(item => ({
+            refDate: item.ref_date,
+            refHour: item.ref_hour ?? null,
+            shareScene: item.share_scene ?? null,
+            shareUser: item.share_user ?? null,
+            shareCount: item.share_count ?? null,
+          })),
         });
       }
 

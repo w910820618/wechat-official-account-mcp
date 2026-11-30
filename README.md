@@ -60,7 +60,7 @@ wechat_content_write { "action": "add", "articles": [...] } # 新建草稿
 wechat_content_write { "action": "submit", "mediaId": "..." } # 提交发布
 ```
 
-菜单、二维码、短链、客服账号、账号配额、自动回复、商品卡片、认证配置等长尾能力未单独建工具，先用 `search_actions` 检索动作 ID（共 101 个），再用 `execute_read_action` / `execute_write_action` 执行。服务端 `instructions` 已说明该用法。
+菜单、二维码、短链、客服账号与会话、账号配额、自动回复、商品卡片、认证配置、OCR 识别与图像处理、翻译与语音识别、微信门店、就医助手等长尾能力未单独建工具，先用 `search_actions` 检索动作 ID（共 157 个，覆盖公众号服务端文档列出的全部接口），再用 `execute_read_action` / `execute_write_action` 执行。服务端 `instructions` 已说明该用法。
 
 ---
 

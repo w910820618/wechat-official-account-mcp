@@ -9,9 +9,9 @@ import { mcpTools } from './tools/index.js';
  * 抽样依据：公众号日常运营的实际动线（写稿 → 传素材 → 发布 → 回互动 → 看数据）。
  * 每个域拆成只读 / 写入两个工具，满足「读写必须分离」，同时不让工具总数失控。
  *
- * 未列入此表的长尾能力（菜单、二维码、短链、客服账号、账号配额、自动回复、
- * 商品卡片、认证配置）统一由 search_actions + execute_read_action /
- * execute_write_action 暴露。
+ * 未列入此表的长尾能力（菜单、二维码、短链、客服账号与会话、账号配额、自动回复、
+ * 商品卡片、认证配置、OCR 与图像处理、AI 开放接口、微信门店、就医助手）统一由
+ * search_actions + execute_read_action / execute_write_action 暴露。
  */
 interface Domain {
   key: string;

@@ -148,6 +148,17 @@ export class AuthManager {
   }
 
   /**
+   * 获取 AppSecret
+   * 仅供以 AppSecret 鉴权的接口（如 /cgi-bin/clear_quota/v2）使用，不得写入日志或返回给调用方
+   */
+  getAppSecret(): string {
+    if (!this.config?.appSecret) {
+      throw new Error('Wechat config not found. Please configure first.');
+    }
+    return this.config.appSecret;
+  }
+
+  /**
    * 检查配置是否完整
    */
   isConfigured(): boolean {

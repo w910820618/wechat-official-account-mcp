@@ -18,6 +18,22 @@ export function jsonResult(data: Record<string, unknown>): WechatToolResult {
   };
 }
 
+/**
+ * 把微信返回的 snake_case 键名递归转成 camelCase，并去掉 errcode/errmsg。
+ * 用于结构复杂、逐字段映射不划算的响应（OCR、门店详情等），保持「数据字段用 camelCase」的约定。
+ */
+export function camelizeKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(camelizeKeys);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([k]) => k !== 'errcode' && k !== 'errmsg')
+        .map(([k, v]) => [k.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase()), camelizeKeys(v)])
+    );
+  }
+  return value;
+}
+
 /** 结构化的失败返回（工具内可预期失败，区别于抛异常） */
 export function failureResult(message: string, detail?: Record<string, unknown>): WechatToolResult {
   return {

@@ -155,7 +155,7 @@ SQLite database at `./data/wechat-mcp.db` with tables:
 
 **Two layers — do not confuse them.**
 
-- **Implementation layer** (`src/mcp-tool/tools/`, 22 tools): the original multiplexed tools (`wechat_draft` with `add/update/get/...`). These are **not registered with MCP clients**. They are dispatched by the registry.
+- **Implementation layer** (`src/mcp-tool/tools/`, 27 tools): the original multiplexed tools (`wechat_draft` with `add/update/get/...`). These are **not registered with MCP clients**. They are dispatched by the registry.
 - **Public surface** (`src/mcp-tool/public-tools.ts`, 14 tools): what clients actually see.
 
 The public surface follows read/write separation, which Anthropic connector review treats as pass/fail:
@@ -166,7 +166,7 @@ The public surface follows read/write separation, which Anthropic connector revi
 | Domain pairs | `wechat_{content,media,audience,engagement,messaging}_{read,write}` |
 | Analytics | `wechat_statistics` (all read-only) |
 
-`src/mcp-tool/registry.ts` holds the action catalog — **the single source of truth** for each of the 101 actions' mode (`r` read-only / `w` additive write / `d` destructive). Domain tools are *generated* from it; their action implementations and parameter schemas are reused from the implementation layer.
+`src/mcp-tool/registry.ts` holds the action catalog — **the single source of truth** for each of the 157 actions' mode (`r` read-only / `w` additive write / `d` destructive). Domain tools are *generated* from it; their action implementations and parameter schemas are reused from the implementation layer.
 
 Rules when changing this:
 - A new action must be registered in `ACTION_CATALOG`, or `npm test` fails.

@@ -5,6 +5,18 @@ import { jsonResult } from '../json-result.js';
 // 验证 Schema
 const mediaIdSchema = z.string().min(1, 'MediaID不能为空');
 const tagIdSchema = z.number().int().positive('标签ID必须为正整数');
+const massSpeedSchema = z.number().int().min(0, 'speed 取值 0-4').max(4, 'speed 取值 0-4');
+const newsArticlesSchema = z.array(z.object({
+  title: z.string().min(1, '标题不能为空').max(64, '标题不能超过64个字符'),
+  thumbMediaId: z.string().min(1, '封面图 MediaID 不能为空'),
+  content: z.string().min(1, '正文不能为空'),
+  author: z.string().max(16, '作者不能超过16个字符').optional(),
+  contentSourceUrl: z.string().optional(),
+  digest: z.string().max(120, '摘要不能超过120个字符').optional(),
+  showCoverPic: z.number().int().min(0).max(1).optional(),
+  needOpenComment: z.number().int().min(0).max(1).optional(),
+  onlyFansCanComment: z.number().int().min(0).max(1).optional(),
+})).min(1).max(8, '一次最多 8 篇图文');
 
 // 群发消息数据类型 - 按标签群发
 interface MassMessageByTagData {
@@ -36,13 +48,19 @@ interface MassMessageByOpenIdData {
 
 export const massSendMcpTool: McpTool = {
   name: 'wechat_mass_send',
-  description: '微信公众号群发消息 - 根据标签或OpenID列表群发图文、文本、图片等消息，支持删除和预览',
+  description:
+    '微信公众号群发消息 - 根据标签或OpenID列表群发图文、文本、图片等消息，支持删除、预览、' +
+    '查询发送状态、查询/设置群发速度、上传群发图文素材',
   inputSchema: {
     action: z.enum([
       'send_by_tag',
       'send_by_openid',
       'delete',
-      'preview'
+      'preview',
+      'get_status',
+      'get_speed',
+      'set_speed',
+      'upload_news'
     ]),
     // 根据标签群发参数
     isToAll: z.boolean().optional(),
@@ -59,6 +77,12 @@ export const massSendMcpTool: McpTool = {
     articleIdx: z.number().int().min(0).optional(),
     // 预览参数
     previewToUser: z.string().optional(),
+    // 群发速度（set_speed）
+    speed: massSpeedSchema.optional()
+      .describe('群发速度级别（set_speed 时必需）：0=80w/分钟, 1=60w/分钟, 2=45w/分钟, 3=30w/分钟, 4=10w/分钟'),
+    // 上传群发图文素材（upload_news）
+    newsArticles: newsArticlesSchema.optional()
+      .describe('群发图文列表（upload_news 时必需，1-8 篇；官方已建议改用草稿箱）'),
   },
   handler: async (params: unknown, apiClient: WechatApiClient): Promise<WechatToolResult> => {
     const validated = parseMassSendParams(params);
@@ -240,6 +264,69 @@ export const massSendMcpTool: McpTool = {
           });
         }
 
+        case 'get_status': {
+          if (!validated.msgId) {
+            throw new Error('get_status 操作需要 msgId 参数');
+          }
+
+          const result = await apiClient.getMassStatus(String(validated.msgId));
+
+          return jsonResult({
+            action: 'get_status',
+            msgId: validated.msgId,
+            msgStatus: result.msg_status ?? null,
+          });
+        }
+
+        case 'get_speed': {
+          const result = await apiClient.getMassSpeed();
+
+          return jsonResult({
+            action: 'get_speed',
+            speed: result.speed ?? null,
+            realSpeed: result.realspeed ?? null,
+          });
+        }
+
+        case 'set_speed': {
+          if (validated.speed === undefined) {
+            throw new Error('set_speed 操作需要 speed 参数（0-4）');
+          }
+
+          await apiClient.setMassSpeed(validated.speed);
+
+          return jsonResult({
+            action: 'set_speed',
+            speed: validated.speed,
+          });
+        }
+
+        case 'upload_news': {
+          if (!validated.newsArticles?.length) {
+            throw new Error('upload_news 操作需要 newsArticles 参数');
+          }
+
+          const result = await apiClient.uploadNewsForMass(validated.newsArticles.map(a => ({
+            title: a.title,
+            thumb_media_id: a.thumbMediaId,
+            content: a.content,
+            author: a.author,
+            content_source_url: a.contentSourceUrl,
+            digest: a.digest,
+            show_cover_pic: a.showCoverPic,
+            need_open_comment: a.needOpenComment,
+            only_fans_can_comment: a.onlyFansCanComment,
+          })));
+
+          return jsonResult({
+            action: 'upload_news',
+            mediaId: result.media_id ?? null,
+            type: result.type ?? null,
+            createdAt: result.created_at ? new Date(Number(result.created_at) * 1000).toISOString() : null,
+            articleCount: validated.newsArticles.length,
+          });
+        }
+
       default:
         throw new Error(`未知的操作: ${validated.action}`);
     }
@@ -253,7 +340,11 @@ function parseMassSendParams(params: unknown) {
       'send_by_tag',
       'send_by_openid',
       'delete',
-      'preview'
+      'preview',
+      'get_status',
+      'get_speed',
+      'set_speed',
+      'upload_news'
     ]),
     isToAll: z.boolean().optional(),
     tagId: z.number().int().positive('标签ID必须为正整数').optional(),
@@ -265,5 +356,7 @@ function parseMassSendParams(params: unknown) {
     msgId: z.number().int().positive().optional(),
     articleIdx: z.number().int().min(0).optional(),
     previewToUser: z.string().optional(),
+    speed: massSpeedSchema.optional(),
+    newsArticles: newsArticlesSchema.optional(),
   }).parse(params);
 }
