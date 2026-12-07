@@ -77,10 +77,13 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
         formData
       ) as any;
 
+      // thumb 类型微信返回的是 thumb_media_id，而不是 media_id
+      const uploadedMediaId: string = result.media_id ?? result.thumb_media_id;
+
       // 保存到本地存储
       const storageManager = apiClient.getAuthManager().getStorageManager();
       await storageManager.saveMedia({
-        mediaId: result.media_id,
+        mediaId: uploadedMediaId,
         type: result.type as 'image' | 'voice' | 'video' | 'thumb',
         createdAt: result.created_at * 1000,
         url: uploadFileName
@@ -88,7 +91,7 @@ async function handleMediaUploadTool(args: unknown, apiClient: WechatApiClient):
 
       return jsonResult({
         action: 'upload',
-        mediaId: result.media_id,
+        mediaId: uploadedMediaId,
         type: result.type,
         fileName: uploadFileName,
         createdAt: result.created_at ? new Date(result.created_at * 1000).toISOString() : null,

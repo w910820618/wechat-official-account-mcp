@@ -130,7 +130,8 @@ export class WechatApiClient {
       }
 
       return {
-        mediaId: response.data.media_id,
+        // thumb 类型微信返回的是 thumb_media_id
+        mediaId: response.data.media_id ?? response.data.thumb_media_id,
         type: response.data.type,
         createdAt: response.data.created_at * 1000,
         url: response.data.url,
